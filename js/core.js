@@ -9,7 +9,14 @@ if (window.Telegram && window.Telegram.WebApp) {
 }
 
 const API_URL = 'https://kapitanpiho.duckdns.org';
-const HEADERS = tg.initData ? { 'X-Tg-Init': tg.initData } : {};
+// Отладка в браузере (вне TG): открыть M-app/?token=<bot TOKEN> один раз —
+// токен пишется в sessionStorage вкладки и уходит как Bearer.
+const _dbgTok = new URLSearchParams(location.search).get('token');
+if (_dbgTok) sessionStorage.setItem('dbg_token', _dbgTok);
+const _bearer = sessionStorage.getItem('dbg_token');
+const HEADERS = tg.initData
+    ? { 'X-Tg-Init': tg.initData }
+    : (_bearer ? { 'Authorization': 'Bearer ' + _bearer } : {});
 
 const MOUSE_ANIMATIONS = [
     'animations/mouse-scroll.json',
