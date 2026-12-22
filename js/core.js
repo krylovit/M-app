@@ -9,7 +9,7 @@ if (window.Telegram && window.Telegram.WebApp) {
 }
 
 const API_URL = 'https://kapitanpiho.duckdns.org';
-const HEADERS = {};
+const HEADERS = tg.initData ? { 'X-Tg-Init': tg.initData } : {};
 
 const MOUSE_ANIMATIONS = [
     'animations/mouse-scroll.json',

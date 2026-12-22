@@ -231,7 +231,8 @@ el.addEventListener('click', function() {
     var core = el.getAttribute('data-core');
     var name = el.getAttribute('data-name');
     var api = '${API_URL}';
-    window.location.href = 'emulator.html?rom=' + encodeURIComponent(rom) + '&core=' + core + '&name=' + name + '&api=' + encodeURIComponent(api);
+    var init = (parent.tg && parent.tg.initData) ? parent.tg.initData : '';
+    window.location.href = 'emulator.html?rom=' + encodeURIComponent(rom) + '&core=' + core + '&name=' + name + '&api=' + encodeURIComponent(api) + '&init=' + encodeURIComponent(init);
 });
 });
 <\/script>
