@@ -9,6 +9,9 @@ let vcrCurrentFile = null;
 let vcrDirFiles = [];
 let vcrSaveTimer = 0;
 let vcrOsdTimer = null;
+let vcrAudioCtx = null;
+let vcrGain = null;
+let vcrVolPct = parseInt(localStorage.getItem('vcr_vol') || '100', 10) || 100;
 
 const vcrCollator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
 
@@ -159,6 +162,7 @@ function vcrUpdateDisplay() {
 }
 
 function showVideoPlayer(path) {
+    if (vcrVideo) stopVideo();
     currentView = 'videoplayer';
     setBackBtnVisible(true);
     const file = videoFiles.find(f => f.path === path) || { path, name: path.split('/').pop().replace(/\.[^.]+$/, '') };
@@ -168,7 +172,7 @@ function showVideoPlayer(path) {
     render(`
         <div class="vcr">
             <div class="vcr-screen" id="vcrScreen">
-                <video id="vcrVideo" playsinline webkit-playsinline preload="auto" src="${vcrFileUrl(path)}"></video>
+                <video id="vcrVideo" playsinline webkit-playsinline crossorigin="anonymous" preload="auto" src="${vcrFileUrl(path)}"></video>
                 <div class="vcr-tracking" id="vcrTracking"></div>
                 <div class="vcr-osd" id="vcrOsd"></div>
             </div>
@@ -187,6 +191,11 @@ function showVideoPlayer(path) {
                     <button class="deck-btn" id="vcrNext" title="След.">⏭</button>
                     <button class="deck-btn" id="vcrFs" title="Fullscreen">⛶</button>
                 </div>
+                <div class="vcr-vol">
+                    <span class="vcr-vol-ico">🔊</span>
+                    <input type="range" id="vcrVol" class="vcr-vol-slider" min="0" max="300" value="${vcrVolPct}">
+                    <span class="vcr-vol-pct" id="vcrVolPct">${vcrVolPct}%</span>
+                </div>
             </div>
         </div>
     `);
@@ -201,7 +210,7 @@ function showVideoPlayer(path) {
         }
         vcrUpdateDisplay();
     });
-    vcrVideo.addEventListener('play', vcrUpdateDisplay);
+    vcrVideo.addEventListener('play', () => { vcrApplyVolume(); vcrUpdateDisplay(); });
     vcrVideo.addEventListener('pause', vcrUpdateDisplay);
     vcrVideo.addEventListener('seeking', vcrTracking);
     vcrVideo.addEventListener('timeupdate', () => {
@@ -265,12 +274,46 @@ function showVideoPlayer(path) {
         } catch (e) { /* WebView отклонил — уходим в псевдо-фулскрин */ }
         vcrRoot.classList.add('vcr-pseudo-fs');
     });
+    const volSlider = document.getElementById('vcrVol');
+    if (volSlider) {
+        volSlider.addEventListener('input', () => {
+            vcrVolPct = parseInt(volSlider.value, 10);
+            vcrApplyVolume();
+            const pct = document.getElementById('vcrVolPct');
+            if (pct) pct.textContent = vcrVolPct + '%';
+            vcrOsd('VOL ' + vcrVolPct + '%');
+            try { localStorage.setItem('vcr_vol', String(vcrVolPct)); } catch (e) {}
+        });
+    }
     document.getElementById('vcrProgress').addEventListener('click', (e) => {
         if (!vcrVideo.duration) return;
         const r = e.currentTarget.getBoundingClientRect();
         vcrVideo.currentTime = vcrVideo.duration * Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
         vcrTracking();
     });
+}
+
+function vcrEnsureAudio() {
+    if (!vcrVideo || vcrGain) return true;
+    try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return false;
+        vcrAudioCtx = vcrAudioCtx || new AC();
+        if (vcrAudioCtx.state === 'suspended') vcrAudioCtx.resume().catch(() => {});
+        const src = vcrAudioCtx.createMediaElementSource(vcrVideo);
+        vcrGain = vcrAudioCtx.createGain();
+        src.connect(vcrGain).connect(vcrAudioCtx.destination);
+        return true;
+    } catch (e) { return false; }
+}
+
+function vcrApplyVolume() {
+    if (!vcrVideo) return;
+    const g = Math.max(0, vcrVolPct / 100);
+    if (vcrGain) { vcrVideo.volume = 1; vcrGain.gain.value = g; return; }
+    if (vcrVolPct <= 100) { vcrVideo.volume = g; return; }
+    if (vcrEnsureAudio()) { vcrVideo.volume = 1; vcrGain.gain.value = g; }
+    else vcrVideo.volume = 1;
 }
 
 function stopVideo() {
@@ -287,6 +330,7 @@ function stopVideo() {
         vcrVideo.removeAttribute('src');
         vcrVideo.load();
         vcrVideo = null;
+        vcrGain = null;
     }
 }
 
