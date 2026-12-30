@@ -91,38 +91,85 @@ async function showVideo() {
     renderVideoDir();
 }
 
+function vcrPlural(n, f) {
+    const m = Math.abs(n) % 100, d = m % 10;
+    if (m > 10 && m < 20) return n + ' ' + f[2];
+    if (d > 1 && d < 5) return n + ' ' + f[1];
+    return n + ' ' + (d === 1 ? f[0] : f[2]);
+}
+
+function vcrFmtSize(b) {
+    if (!b) return '';
+    const g = b / 1073741824;
+    return g >= 1 ? g.toFixed(1) + 'G' : Math.round(b / 1048576) + 'M';
+}
+
+function vcrPosterUrl(path) {
+    return `${API_URL}/api/video/poster/${path.split('/').map(encodeURIComponent).join('/')}`;
+}
+
 function renderVideoDir() {
     const node = videoNodeAt(videoPath);
     const watched = vcrWatchedSet();
     const pathStr = 'C:\\ВИДАК' + (videoPath.length ? '\\' + videoPath.join('\\') : '') + '&gt;';
-    let rows = '';
+    let upRow = '';
     if (videoPath.length) {
-        rows += `<div class="vid-row vid-dir" data-up="1"><span class="vid-ico">📁</span> ..</div>`;
+        upRow = `<div class="vid-row vid-dir" data-up="1"><span class="vid-ico">📁</span> ..</div>`;
     }
+    let cards = '';
     if (node) {
         Object.keys(node.dirs).sort(vcrCollator.compare).forEach(d => {
-            const cnt = videoCountFiles(node.dirs[d]);
-            rows += `<div class="vid-row vid-dir" data-dir="${escapeHtml(d)}"><span class="vid-ico">📁</span> ${escapeHtml(d)} <span class="vid-dim">(${cnt})</span></div>`;
+            const sub = node.dirs[d];
+            const seasons = Object.keys(sub.dirs).length;
+            const cnt = videoCountFiles(sub);
+            const meta = seasons
+                ? `${vcrPlural(seasons, ['сезон', 'сезона', 'сезонов'])} · ${vcrPlural(cnt, ['серия', 'серии', 'серий'])}`
+                : vcrPlural(cnt, ['файл', 'файла', 'файлов']);
+            const full = videoPath.concat(d).join('/');
+            cards += `
+            <div class="vid-card" data-dir="${escapeHtml(d)}">
+                <div class="vid-cover">
+                    <span class="vid-fb">📁</span>
+                    <img src="${vcrPosterUrl(full)}" loading="lazy" onerror="this.style.display='none'" alt="">
+                    <div class="vid-scan"></div>
+                </div>
+                <div class="vid-meta"><div class="vid-name">${escapeHtml(d)}</div><div class="vid-sub">${meta}</div></div>
+            </div>`;
         });
         node.files.forEach(f => {
-            const w = watched.has(f.path) ? ' <span class="vid-watched">✓</span>' : '';
+            const w = watched.has(f.path) ? '<span class="vid-watched">✓</span>' : '';
             const pos = vcrGetPos(f.path);
-            const resume = pos > 10 ? ` <span class="vid-dim">[${vcrFmtTime(pos)}]</span>` : '';
-            rows += `<div class="vid-row vid-file" data-path="${escapeHtml(f.path)}"><span class="vid-ico">📼</span> ${escapeHtml(f.name)}${w}${resume}</div>`;
+            const resume = pos > 10 ? `<span class="vid-dim">[${vcrFmtTime(pos)}]</span>` : '';
+            const ext = f.path.split('.').pop().toUpperCase();
+            const size = (videoFiles.find(v => v.path === f.path) || {}).size;
+            cards += `
+            <div class="vid-card" data-path="${escapeHtml(f.path)}">
+                <div class="vid-cover">
+                    <span class="vid-fb">📼</span>
+                    <img src="${vcrPosterUrl(f.path)}" loading="lazy" onerror="this.style.display='none'" alt="">
+                    <div class="vid-scan"></div>
+                </div>
+                <div class="vid-meta">
+                    <div class="vid-name">${escapeHtml(f.name)} ${w}${resume}</div>
+                    <div class="vid-sub">${ext}${size ? ' · ' + vcrFmtSize(size) : ''}</div>
+                </div>
+            </div>`;
         });
     }
-    if (!rows) rows = '<div class="vid-empty">КАТАЛОГ ПУСТ — КИНИ КАССЕТЫ В ПАПКУ</div>';
+    const body = (!upRow && !cards)
+        ? '<div class="vid-empty">КАТАЛОГ ПУСТ — КИНИ КАССЕТЫ В ПАПКУ</div>'
+        : `${upRow}<div class="vid-grid">${cards}</div>`;
     render(`
         <div class="vid-browser">
             <div class="vid-path">${pathStr}<span class="dos-cursor"></span></div>
-            <div class="vid-list">${rows}</div>
+            ${body}
         </div>
     `);
     document.querySelectorAll('.vid-dir[data-up]').forEach(el =>
         el.addEventListener('click', () => { videoPath.pop(); renderVideoDir(); }));
-    document.querySelectorAll('.vid-dir[data-dir]').forEach(el =>
+    document.querySelectorAll('.vid-card[data-dir]').forEach(el =>
         el.addEventListener('click', () => { videoPath.push(el.getAttribute('data-dir')); renderVideoDir(); }));
-    document.querySelectorAll('.vid-file').forEach(el =>
+    document.querySelectorAll('.vid-card[data-path]').forEach(el =>
         el.addEventListener('click', () => {
             const n = videoNodeAt(videoPath);
             vcrDirFiles = n ? n.files : [];
