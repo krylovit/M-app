@@ -212,8 +212,20 @@ function vcrSwitchSub() {
 function vcrAbsTime() { return vcrVideo ? vcrTrackOffset + (vcrVideo.currentTime || 0) : 0; }
 function vcrAbsDur() { return vcrVideo && vcrVideo.duration ? vcrTrackOffset + vcrVideo.duration : 0; }
 
+// iOS/Safari: нативное переключение дорожек mp4 без stream-эндпоинта
+// (stream chunked без Range — WebKit роняет media). Возвращает AudioTrackList или null.
+function vcrNativeAudio() {
+    const at = vcrVideo && vcrVideo.audioTracks;
+    return (at && at.length > 1) ? at : null;
+}
+
 function vcrSeekAbs(t) {
     if (!vcrVideo) return;
+    if (vcrNativeAudio()) {
+        // /file держит Range — нативный seek по любой позиции
+        vcrVideo.currentTime = Math.max(0, Math.min(t, vcrVideo.duration || t));
+        return;
+    }
     const rel = t - vcrTrackOffset;
     const s = vcrVideo.seekable;
     const inRange = s.length && rel >= s.start(0) && rel <= s.end(s.length - 1);
@@ -251,11 +263,18 @@ async function vcrLoadTracks(path, file) {
 function vcrSwitchTrack() {
     if (vcrTracks.length < 2 || !vcrVideo || !vcrCurrentFile) return;
     vcrTrackIdx = (vcrTrackIdx + 1) % vcrTracks.length;
-    const pos = vcrAbsTime();
-    vcrTrackOffset = pos;
-    vcrVideo.src = vcrStreamUrl(vcrCurrentFile.path, vcrTrackIdx, pos);
-    vcrVideo.play().catch(() => {});
-    vcrApplySub();
+    const at = vcrNativeAudio();
+    if (at) {
+        // нативный путь (iOS/Safari): переключаем дорожку в том же src,
+        // позиция и буфер сохраняются, stream-эндпоинт не нужен
+        for (let i = 0; i < at.length; i++) at[i].enabled = (i === vcrTrackIdx);
+    } else {
+        const pos = vcrAbsTime();
+        vcrTrackOffset = pos;
+        vcrVideo.src = vcrStreamUrl(vcrCurrentFile.path, vcrTrackIdx, pos);
+        vcrVideo.play().catch(() => {});
+        vcrApplySub();
+    }
     const tr = vcrTracks[vcrTrackIdx];
     vcrOsd(`AUDIO ${vcrTrackIdx + 1}/${vcrTracks.length} ${(tr.lang || 'und').toUpperCase()}${tr.title ? ' ' + tr.title : ''}`);
     vcrTracking();
@@ -403,8 +422,15 @@ function showVideoPlayer(path) {
         try {
             if (vcrRoot.requestFullscreen) { await vcrRoot.requestFullscreen(); return; }
             if (vcrRoot.webkitRequestFullscreen) { vcrRoot.webkitRequestFullscreen(); return; }
-            if (vcrVideo.webkitEnterFullscreen) { vcrVideo.webkitEnterFullscreen(); return; }
-        } catch (e) { /* WebView отклонил — уходим в псевдо-фулскрин */ }
+        } catch (e) { /* WebView отклонил — пробуем iOS-нативный */ }
+        if (vcrVideo.webkitEnterFullscreen) {
+            try { vcrVideo.webkitEnterFullscreen(); } catch (e) {}
+            // на iOS вызов может молча не сработать — проверяем и падаем в pseudo-fs
+            setTimeout(() => {
+                if (!vcrVideo.webkitDisplayingFullscreen) vcrRoot.classList.add('vcr-pseudo-fs');
+            }, 500);
+            return;
+        }
         vcrRoot.classList.add('vcr-pseudo-fs');
     });
     const volSlider = document.getElementById('vcrVol');
