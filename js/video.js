@@ -17,6 +17,7 @@ let vcrTrackIdx = 0;
 let vcrTrackOffset = 0;
 let vcrSubs = [];
 let vcrSubIdx = -1;
+let vcrFileDur = 0; // настоящая длительность файла (frag-stream врёт про duration)
 
 const vcrCollator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
 
@@ -210,7 +211,13 @@ function vcrSwitchSub() {
 }
 
 function vcrAbsTime() { return vcrVideo ? vcrTrackOffset + (vcrVideo.currentTime || 0) : 0; }
-function vcrAbsDur() { return vcrVideo && vcrVideo.duration ? vcrTrackOffset + vcrVideo.duration : 0; }
+// frag-MP4 стрима отдаёт кривой duration (кусок/Infinity/растёт) — берём
+// кэшированную длительность файла, иначе бар уезжает в конец при живом фильме
+function vcrAbsDur() {
+    if (vcrFileDur) return vcrFileDur;
+    const d = vcrVideo && vcrVideo.duration;
+    return (d && isFinite(d)) ? vcrTrackOffset + d : vcrTrackOffset;
+}
 
 // iOS/Safari: нативное переключение дорожек mp4 без stream-эндпоинта
 // (stream chunked без Range — WebKit роняет media). Возвращает AudioTrackList или null.
@@ -229,7 +236,7 @@ function vcrSeekAbs(t) {
     const rel = t - vcrTrackOffset;
     const s = vcrVideo.seekable;
     const inRange = s.length && rel >= s.start(0) && rel <= s.end(s.length - 1);
-    if ((vcrTrackIdx === 0 && vcrTrackOffset === 0) || (rel >= 0 && inRange)) {
+    if (vcrTrackOffset === 0 || (rel >= 0 && inRange)) {
         vcrVideo.currentTime = Math.max(0, rel);
         return;
     }
@@ -312,7 +319,7 @@ function vcrUpdateDisplay() {
 
 function showVideoPlayer(path) {
     if (vcrVideo) stopVideo();
-    vcrTracks = []; vcrTrackIdx = 0; vcrTrackOffset = 0;
+    vcrTracks = []; vcrTrackIdx = 0; vcrTrackOffset = 0; vcrFileDur = 0;
     currentView = 'videoplayer';
     setBackBtnVisible(true);
     const file = videoFiles.find(f => f.path === path) || { path, name: path.split('/').pop().replace(/\.[^.]+$/, '') };
@@ -356,7 +363,11 @@ function showVideoPlayer(path) {
     const screen = document.getElementById('vcrScreen');
 
     vcrVideo.addEventListener('loadedmetadata', () => {
-        if (vcrTrackOffset === 0 && saved > 10 && saved < vcrVideo.duration - 10) {
+        // честная длительность — только с прямого файла (offset=0); у frag-стрима она кривая
+        if (vcrTrackOffset === 0 && vcrVideo.duration && isFinite(vcrVideo.duration)) {
+            vcrFileDur = vcrVideo.duration;
+        }
+        if (vcrTrackOffset === 0 && saved > 10 && saved < vcrAbsDur() - 10) {
             vcrVideo.currentTime = saved;
             vcrOsd(`RESUME ${vcrFmtTime(saved)}`);
         }
@@ -368,7 +379,7 @@ function showVideoPlayer(path) {
     vcrVideo.addEventListener('timeupdate', () => {
         vcrUpdateDisplay();
         const now = Date.now();
-        if (now - vcrSaveTimer > 4000 && vcrVideo.duration) {
+        if (now - vcrSaveTimer > 4000 && vcrAbsDur()) {
             vcrSaveTimer = now;
             vcrSetPos(path, vcrAbsTime());
         }
@@ -480,12 +491,12 @@ function vcrApplyVolume() {
 
 function stopVideo() {
     if (vcrVideo) {
-        if (vcrCurrentFile && vcrVideo.duration && !vcrVideo.ended) {
-            if (vcrVideo.currentTime > vcrVideo.duration * 0.95) {
+        if (vcrCurrentFile && vcrAbsDur() && !vcrVideo.ended) {
+            if (vcrAbsTime() > vcrAbsDur() * 0.95) {
                 vcrMarkWatched(vcrCurrentFile.path);
                 vcrClearPos(vcrCurrentFile.path);
             } else {
-                vcrSetPos(vcrCurrentFile.path, vcrVideo.currentTime);
+                vcrSetPos(vcrCurrentFile.path, vcrAbsTime());
             }
         }
         vcrVideo.pause();
