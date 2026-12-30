@@ -12,6 +12,9 @@ let vcrOsdTimer = null;
 let vcrAudioCtx = null;
 let vcrGain = null;
 let vcrVolPct = parseInt(localStorage.getItem('vcr_vol') || '100', 10) || 100;
+let vcrTracks = [];
+let vcrTrackIdx = 0;
+let vcrTrackOffset = 0;
 
 const vcrCollator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
 
@@ -131,6 +134,55 @@ function vcrFileUrl(path) {
     return `${VIDEO_URL}/${path.split('/').map(encodeURIComponent).join('/')}`;
 }
 
+function vcrStreamUrl(path, a, ss) {
+    const enc = path.split('/').map(encodeURIComponent).join('/');
+    return `${API_URL}/api/video/stream/${enc}?a=${a}&ss=${Math.max(0, Math.floor(ss))}`;
+}
+
+function vcrAbsTime() { return vcrVideo ? vcrTrackOffset + (vcrVideo.currentTime || 0) : 0; }
+function vcrAbsDur() { return vcrVideo && vcrVideo.duration ? vcrTrackOffset + vcrVideo.duration : 0; }
+
+function vcrSeekAbs(t) {
+    if (!vcrVideo) return;
+    const rel = t - vcrTrackOffset;
+    const s = vcrVideo.seekable;
+    const inRange = s.length && rel >= s.start(0) && rel <= s.end(s.length - 1);
+    if ((vcrTrackIdx === 0 && vcrTrackOffset === 0) || (rel >= 0 && inRange)) {
+        vcrVideo.currentTime = Math.max(0, rel);
+        return;
+    }
+    vcrTrackOffset = Math.max(0, t);
+    vcrVideo.src = vcrStreamUrl(vcrCurrentFile.path, vcrTrackIdx, vcrTrackOffset);
+    vcrVideo.play().catch(() => {});
+    vcrOsd('BUFFERING…'); vcrTracking();
+}
+
+async function vcrLoadTracks(path, file) {
+    vcrTracks = []; vcrTrackIdx = 0; vcrTrackOffset = 0;
+    try {
+        const enc = path.split('/').map(encodeURIComponent).join('/');
+        const r = await fetch(`${API_URL}/api/video/tracks/${enc}`, { headers: HEADERS });
+        const d = await r.json();
+        if (d.success && d.tracks && d.tracks.length > 1 && vcrCurrentFile === file) {
+            vcrTracks = d.tracks;
+            const btn = document.getElementById('vcrAud');
+            if (btn) btn.style.display = '';
+        }
+    } catch (e) { /* no tracks api */ }
+}
+
+function vcrSwitchTrack() {
+    if (vcrTracks.length < 2 || !vcrVideo || !vcrCurrentFile) return;
+    vcrTrackIdx = (vcrTrackIdx + 1) % vcrTracks.length;
+    const pos = vcrAbsTime();
+    vcrTrackOffset = pos;
+    vcrVideo.src = vcrStreamUrl(vcrCurrentFile.path, vcrTrackIdx, pos);
+    vcrVideo.play().catch(() => {});
+    const tr = vcrTracks[vcrTrackIdx];
+    vcrOsd(`AUDIO ${vcrTrackIdx + 1}/${vcrTracks.length} ${(tr.lang || 'und').toUpperCase()}${tr.title ? ' ' + tr.title : ''}`);
+    vcrTracking();
+}
+
 function vcrOsd(text) {
     const osd = document.getElementById('vcrOsd');
     if (!osd) return;
@@ -156,13 +208,14 @@ function vcrUpdateDisplay() {
     const btn = document.getElementById('vcrPlay');
     const playing = !vcrVideo.paused && !vcrVideo.ended;
     if (mode) mode.textContent = vcrVideo.ended ? 'STOP ■' : (playing ? 'PLAY ▶' : 'PAUSE ❚❚');
-    if (time) time.textContent = `${vcrFmtTime(vcrVideo.currentTime)} / ${vcrFmtTime(vcrVideo.duration)}`;
-    if (fill && vcrVideo.duration) fill.style.width = (vcrVideo.currentTime / vcrVideo.duration * 100) + '%';
+    if (time) time.textContent = `${vcrFmtTime(vcrAbsTime())} / ${vcrFmtTime(vcrAbsDur())}`;
+    if (fill && vcrAbsDur()) fill.style.width = (vcrAbsTime() / vcrAbsDur() * 100) + '%';
     if (btn) { btn.textContent = playing ? '⏸' : '▶'; btn.classList.toggle('lit', playing); }
 }
 
 function showVideoPlayer(path) {
     if (vcrVideo) stopVideo();
+    vcrTracks = []; vcrTrackIdx = 0; vcrTrackOffset = 0;
     currentView = 'videoplayer';
     setBackBtnVisible(true);
     const file = videoFiles.find(f => f.path === path) || { path, name: path.split('/').pop().replace(/\.[^.]+$/, '') };
@@ -189,6 +242,7 @@ function showVideoPlayer(path) {
                     <button class="deck-btn lit" id="vcrPlay">⏸</button>
                     <button class="deck-btn" id="vcrFfwd" title="+10 сек">⏩</button>
                     <button class="deck-btn" id="vcrNext" title="След.">⏭</button>
+                    <button class="deck-btn" id="vcrAud" title="Дорожка" style="display:none">🔀</button>
                     <button class="deck-btn" id="vcrFs" title="Fullscreen">⛶</button>
                 </div>
                 <div class="vcr-vol">
@@ -204,7 +258,7 @@ function showVideoPlayer(path) {
     const screen = document.getElementById('vcrScreen');
 
     vcrVideo.addEventListener('loadedmetadata', () => {
-        if (saved > 10 && saved < vcrVideo.duration - 10) {
+        if (vcrTrackOffset === 0 && saved > 10 && saved < vcrVideo.duration - 10) {
             vcrVideo.currentTime = saved;
             vcrOsd(`RESUME ${vcrFmtTime(saved)}`);
         }
@@ -218,7 +272,7 @@ function showVideoPlayer(path) {
         const now = Date.now();
         if (now - vcrSaveTimer > 4000 && vcrVideo.duration) {
             vcrSaveTimer = now;
-            vcrSetPos(path, vcrVideo.currentTime);
+            vcrSetPos(path, vcrAbsTime());
         }
     });
     vcrVideo.addEventListener('ended', () => {
@@ -248,12 +302,12 @@ function showVideoPlayer(path) {
         if (vcrVideo.paused) vcrVideo.play().catch(() => {}); else vcrVideo.pause();
     });
     document.getElementById('vcrRew').addEventListener('click', () => {
-        vcrVideo.currentTime = Math.max(0, vcrVideo.currentTime - 10);
-        vcrOsd('◀◀ -10'); vcrTracking();
+        vcrSeekAbs(vcrAbsTime() - 10);
+        vcrOsd('◀◀ -10');
     });
     document.getElementById('vcrFfwd').addEventListener('click', () => {
-        vcrVideo.currentTime = Math.min(vcrVideo.duration || 0, vcrVideo.currentTime + 10);
-        vcrOsd('+10 ▶▶'); vcrTracking();
+        vcrSeekAbs(vcrAbsTime() + 10);
+        vcrOsd('+10 ▶▶');
     });
     document.getElementById('vcrPrev').addEventListener('click', () => {
         const idx = vcrDirFiles.findIndex(f => f.path === path);
@@ -285,12 +339,14 @@ function showVideoPlayer(path) {
             try { localStorage.setItem('vcr_vol', String(vcrVolPct)); } catch (e) {}
         });
     }
+    document.getElementById('vcrAud').addEventListener('click', vcrSwitchTrack);
     document.getElementById('vcrProgress').addEventListener('click', (e) => {
         if (!vcrVideo.duration) return;
         const r = e.currentTarget.getBoundingClientRect();
-        vcrVideo.currentTime = vcrVideo.duration * Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+        vcrSeekAbs(vcrAbsDur() * Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)));
         vcrTracking();
     });
+    vcrLoadTracks(path, vcrCurrentFile);
 }
 
 function vcrEnsureAudio() {
