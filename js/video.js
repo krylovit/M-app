@@ -15,6 +15,8 @@ let vcrVolPct = parseInt(localStorage.getItem('vcr_vol') || '100', 10) || 100;
 let vcrTracks = [];
 let vcrTrackIdx = 0;
 let vcrTrackOffset = 0;
+let vcrSubs = [];
+let vcrSubIdx = -1;
 
 const vcrCollator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
 
@@ -186,6 +188,27 @@ function vcrStreamUrl(path, a, ss) {
     return `${API_URL}/api/video/stream/${enc}?a=${a}&ss=${Math.max(0, Math.floor(ss))}`;
 }
 
+function vcrSubUrl(path, i, ss) {
+    const enc = path.split('/').map(encodeURIComponent).join('/');
+    return `${API_URL}/api/video/subs/${enc}?s=${i}&ss=${Math.max(0, Math.floor(ss))}`;
+}
+
+function vcrApplySub() {
+    const tr = document.getElementById('vcrSub');
+    if (!tr || !vcrVideo || !vcrCurrentFile) return;
+    if (vcrSubIdx < 0 || vcrSubIdx >= vcrSubs.length) { tr.removeAttribute('src'); tr.track.mode = 'hidden'; return; }
+    tr.src = vcrSubUrl(vcrCurrentFile.path, vcrSubIdx, vcrTrackOffset);
+    tr.track.mode = 'showing';
+}
+
+function vcrSwitchSub() {
+    if (!vcrSubs.length || !vcrVideo) return;
+    vcrSubIdx = vcrSubIdx + 1 >= vcrSubs.length ? -1 : vcrSubIdx + 1;
+    vcrApplySub();
+    if (vcrSubIdx < 0) vcrOsd('CC OFF');
+    else { const s = vcrSubs[vcrSubIdx]; vcrOsd(`CC ${(s.lang || 'und').toUpperCase()}${s.title ? ' ' + s.title : ''}`); }
+}
+
 function vcrAbsTime() { return vcrVideo ? vcrTrackOffset + (vcrVideo.currentTime || 0) : 0; }
 function vcrAbsDur() { return vcrVideo && vcrVideo.duration ? vcrTrackOffset + vcrVideo.duration : 0; }
 
@@ -201,19 +224,26 @@ function vcrSeekAbs(t) {
     vcrTrackOffset = Math.max(0, t);
     vcrVideo.src = vcrStreamUrl(vcrCurrentFile.path, vcrTrackIdx, vcrTrackOffset);
     vcrVideo.play().catch(() => {});
+    vcrApplySub();
     vcrOsd('BUFFERING…'); vcrTracking();
 }
 
 async function vcrLoadTracks(path, file) {
-    vcrTracks = []; vcrTrackIdx = 0; vcrTrackOffset = 0;
+    vcrTracks = []; vcrTrackIdx = 0; vcrTrackOffset = 0; vcrSubs = []; vcrSubIdx = -1;
     try {
         const enc = path.split('/').map(encodeURIComponent).join('/');
         const r = await fetch(`${API_URL}/api/video/tracks/${enc}`, { headers: HEADERS });
         const d = await r.json();
-        if (d.success && d.tracks && d.tracks.length > 1 && vcrCurrentFile === file) {
+        if (!d.success || vcrCurrentFile !== file) return;
+        if (d.tracks && d.tracks.length > 1) {
             vcrTracks = d.tracks;
             const btn = document.getElementById('vcrAud');
             if (btn) btn.style.display = '';
+        }
+        if (d.subs && d.subs.length) {
+            vcrSubs = d.subs;
+            const cb = document.getElementById('vcrCc');
+            if (cb) cb.style.display = '';
         }
     } catch (e) { /* no tracks api */ }
 }
@@ -225,6 +255,7 @@ function vcrSwitchTrack() {
     vcrTrackOffset = pos;
     vcrVideo.src = vcrStreamUrl(vcrCurrentFile.path, vcrTrackIdx, pos);
     vcrVideo.play().catch(() => {});
+    vcrApplySub();
     const tr = vcrTracks[vcrTrackIdx];
     vcrOsd(`AUDIO ${vcrTrackIdx + 1}/${vcrTracks.length} ${(tr.lang || 'und').toUpperCase()}${tr.title ? ' ' + tr.title : ''}`);
     vcrTracking();
@@ -272,7 +303,7 @@ function showVideoPlayer(path) {
     render(`
         <div class="vcr">
             <div class="vcr-screen" id="vcrScreen">
-                <video id="vcrVideo" playsinline webkit-playsinline crossorigin="anonymous" preload="auto" src="${vcrFileUrl(path)}"></video>
+                <video id="vcrVideo" playsinline webkit-playsinline crossorigin="anonymous" preload="auto" src="${vcrFileUrl(path)}"><track id="vcrSub" kind="subtitles" srclang="ru" label="CC"></video>
                 <div class="vcr-tracking" id="vcrTracking"></div>
                 <div class="vcr-osd" id="vcrOsd"></div>
             </div>
@@ -290,6 +321,7 @@ function showVideoPlayer(path) {
                     <button class="deck-btn" id="vcrFfwd" title="+10 сек">⏩</button>
                     <button class="deck-btn" id="vcrNext" title="След.">⏭</button>
                     <button class="deck-btn" id="vcrAud" title="Дорожка" style="display:none">🔀</button>
+                    <button class="deck-btn" id="vcrCc" title="Субтитры" style="display:none">CC</button>
                     <button class="deck-btn" id="vcrFs" title="Fullscreen">⛶</button>
                 </div>
                 <div class="vcr-vol">
@@ -387,6 +419,7 @@ function showVideoPlayer(path) {
         });
     }
     document.getElementById('vcrAud').addEventListener('click', vcrSwitchTrack);
+    document.getElementById('vcrCc').addEventListener('click', vcrSwitchSub);
     document.getElementById('vcrProgress').addEventListener('click', (e) => {
         if (!vcrVideo.duration) return;
         const r = e.currentTarget.getBoundingClientRect();
