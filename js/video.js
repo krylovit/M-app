@@ -327,10 +327,27 @@ function vcrFsSleep() {
     clearTimeout(vcrFsIdleTimer);
     r.classList.add('vcr-idle');
 }
+// #content имеет backdrop-filter → он становится containing block'ом для
+// position:fixed потомков и pseudo-fs фиксится от #content, а не от viewport.
+// Поэтому плеер выносится в body на время CSS-фулскрина.
+function vcrFsEnterPseudo() {
+    const r = document.querySelector('.vcr');
+    if (!r) return;
+    if (r.parentElement !== document.body) document.body.appendChild(r);
+    r.classList.add('vcr-pseudo-fs');
+    vcrFsWake();
+}
+function vcrFsExitPseudo() {
+    const r = document.querySelector('.vcr');
+    if (!r || !r.classList.contains('vcr-pseudo-fs')) return;
+    r.classList.remove('vcr-pseudo-fs');
+    const c = document.getElementById('content');
+    if (c && r.parentElement !== c) c.appendChild(r);
+}
 function vcrOnFsChange() {
     const r = document.querySelector('.vcr');
     if (document.fullscreenElement || document.webkitFullscreenElement) {
-        if (r) r.classList.remove('vcr-pseudo-fs'); // реальный fs приоритетнее CSS-имитации
+        vcrFsExitPseudo(); // реальный fs приоритетнее CSS-имитации
         vcrFsWake();
         return;
     }
@@ -339,8 +356,7 @@ function vcrOnFsChange() {
 }
 function vcrOnKey(e) {
     if (e.key !== 'Escape') return;
-    const r = document.querySelector('.vcr');
-    if (r) r.classList.remove('vcr-pseudo-fs');
+    vcrFsExitPseudo();
 }
 
 function vcrUpdateDisplay() {
@@ -477,7 +493,7 @@ function showVideoPlayer(path) {
             (document.exitFullscreen || document.webkitExitFullscreen).call(document);
             return;
         }
-        if (vcrRoot.classList.contains('vcr-pseudo-fs')) { vcrRoot.classList.remove('vcr-pseudo-fs'); return; }
+        if (vcrRoot.classList.contains('vcr-pseudo-fs')) { vcrFsExitPseudo(); return; }
         // нативный iOS-фулскрин на video не используем: прячет деку и сбрасывает
         // дорожки/сабы. requestFullscreen на iPhone может вернуть промис, который
         // никогда не резолвится — поэтому НЕ await'им, а проверяем результат по
@@ -487,7 +503,7 @@ function showVideoPlayer(path) {
         } catch (e) { /* WebView отклонил — CSS-фулскрин */ }
         setTimeout(() => {
             if (document.fullscreenElement || document.webkitFullscreenElement) vcrFsWake();
-            else { vcrRoot.classList.add('vcr-pseudo-fs'); vcrFsWake(); }
+            else vcrFsEnterPseudo();
         }, 400);
     });
     const volSlider = document.getElementById('vcrVol');
