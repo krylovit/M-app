@@ -327,6 +327,23 @@ function vcrFsSleep() {
     clearTimeout(vcrFsIdleTimer);
     r.classList.add('vcr-idle');
 }
+// Telegram WebView всегда обрезан шапкой мини-аппа — выйти за неё через CSS
+// нельзя. tg.requestFullscreen (Bot API 8.0+) прячет шапку и разворачивает
+// сам WebView на весь экран — поверх него работает наш pseudo-fs оверлей.
+function vcrTgFs(on) {
+    try {
+        const t = window.Telegram && window.Telegram.WebApp;
+        if (!t || !t.isVersionAtLeast || !t.isVersionAtLeast('8.0')) return;
+        if (on && t.requestFullscreen) t.requestFullscreen();
+        if (!on && t.exitFullscreen) t.exitFullscreen();
+    } catch (e) {}
+}
+try {
+    const _tg = window.Telegram && window.Telegram.WebApp;
+    if (_tg && _tg.onEvent) _tg.onEvent('fullscreenChanged', () => {
+        if (!_tg.isFullscreen) vcrFsExitPseudo();
+    });
+} catch (e) {}
 // #content имеет backdrop-filter → он становится containing block'ом для
 // position:fixed потомков и pseudo-fs фиксится от #content, а не от viewport.
 // Поэтому плеер выносится в body на время CSS-фулскрина.
@@ -335,12 +352,14 @@ function vcrFsEnterPseudo() {
     if (!r) return;
     if (r.parentElement !== document.body) document.body.appendChild(r);
     r.classList.add('vcr-pseudo-fs');
+    vcrTgFs(true);
     vcrFsWake();
 }
 function vcrFsExitPseudo() {
     const r = document.querySelector('.vcr');
     if (!r || !r.classList.contains('vcr-pseudo-fs')) return;
     r.classList.remove('vcr-pseudo-fs');
+    vcrTgFs(false);
     const c = document.getElementById('content');
     if (c && r.parentElement !== c) c.appendChild(r);
 }
