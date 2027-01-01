@@ -328,9 +328,13 @@ function vcrFsSleep() {
     r.classList.add('vcr-idle');
 }
 function vcrOnFsChange() {
-    if (document.fullscreenElement || document.webkitFullscreenElement) { vcrFsWake(); return; }
-    clearTimeout(vcrFsIdleTimer);
     const r = document.querySelector('.vcr');
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+        if (r) r.classList.remove('vcr-pseudo-fs'); // реальный fs приоритетнее CSS-имитации
+        vcrFsWake();
+        return;
+    }
+    clearTimeout(vcrFsIdleTimer);
     if (r) r.classList.remove('vcr-idle');
 }
 function vcrOnKey(e) {
@@ -475,10 +479,11 @@ function showVideoPlayer(path) {
         }
         if (vcrRoot.classList.contains('vcr-pseudo-fs')) { vcrRoot.classList.remove('vcr-pseudo-fs'); return; }
         // нативный iOS-фулскрин на video не используем: прячет деку и сбрасывает
-        // дорожки/сабы. webkitRequestFullscreen на iPhone существует, но молча
-        // no-op'ит — поэтому после попытки проверяем результат и падаем в pseudo-fs
+        // дорожки/сабы. requestFullscreen на iPhone может вернуть промис, который
+        // никогда не резолвится — поэтому НЕ await'им, а проверяем результат по
+        // таймауту и падаем в pseudo-fs
         try {
-            if (vcrRoot.requestFullscreen) await vcrRoot.requestFullscreen();
+            if (vcrRoot.requestFullscreen) vcrRoot.requestFullscreen().catch(() => {});
         } catch (e) { /* WebView отклонил — CSS-фулскрин */ }
         setTimeout(() => {
             if (document.fullscreenElement || document.webkitFullscreenElement) vcrFsWake();
