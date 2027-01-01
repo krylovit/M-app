@@ -1759,6 +1759,7 @@ nav button.nav-games:active {
     display: flex;
     flex-direction: column;
     gap: 10px;
+    position: relative;
 }
 .vcr-screen {
     position: relative;
@@ -1804,8 +1805,23 @@ nav button.nav-games:active {
     flex: 1;
     border: none;
 }
+/* в фулскрине дека — плавающий автоскрывающийся оверлей поверх видео */
+.vcr:fullscreen .vcr-deck,
 .vcr-pseudo-fs .vcr-deck {
-    flex-shrink: 0;
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 10px;
+    z-index: 20;
+    transition: transform .3s ease, opacity .3s ease;
+}
+.vcr.vcr-idle .vcr-deck {
+    transform: translateY(130%);
+    opacity: 0;
+    pointer-events: none;
+}
+.vcr.vcr-idle {
+    cursor: none;
 }
 .vcr-tracking {
     position: absolute;

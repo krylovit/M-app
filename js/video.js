@@ -18,6 +18,7 @@ let vcrTrackOffset = 0;
 let vcrSubs = [];
 let vcrSubIdx = -1;
 let vcrFileDur = 0; // настоящая длительность файла (frag-stream врёт про duration)
+let vcrFsIdleTimer = null;
 
 const vcrCollator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
 
@@ -304,6 +305,39 @@ function vcrTracking() {
     t.classList.add('on');
 }
 
+// в фулскрине дека — автоскрывающийся оверлей: активность будит её на 3с,
+// на паузе не прячем (иначе не снять с паузы)
+function vcrIsFs() {
+    const r = document.querySelector('.vcr');
+    return !!(document.fullscreenElement || (r && r.classList.contains('vcr-pseudo-fs')));
+}
+function vcrFsWake() {
+    const r = document.querySelector('.vcr');
+    if (!r || !vcrIsFs()) return;
+    r.classList.remove('vcr-idle');
+    clearTimeout(vcrFsIdleTimer);
+    vcrFsIdleTimer = setTimeout(() => {
+        if (vcrIsFs() && vcrVideo && !vcrVideo.paused) r.classList.add('vcr-idle');
+    }, 3000);
+}
+function vcrFsSleep() {
+    const r = document.querySelector('.vcr');
+    if (!r) return;
+    clearTimeout(vcrFsIdleTimer);
+    r.classList.add('vcr-idle');
+}
+function vcrOnFsChange() {
+    if (document.fullscreenElement) { vcrFsWake(); return; }
+    clearTimeout(vcrFsIdleTimer);
+    const r = document.querySelector('.vcr');
+    if (r) r.classList.remove('vcr-idle');
+}
+function vcrOnKey(e) {
+    if (e.key !== 'Escape') return;
+    const r = document.querySelector('.vcr');
+    if (r) r.classList.remove('vcr-pseudo-fs');
+}
+
 function vcrUpdateDisplay() {
     if (!vcrVideo) return;
     const mode = document.getElementById('vcrMode');
@@ -373,8 +407,8 @@ function showVideoPlayer(path) {
         }
         vcrUpdateDisplay();
     });
-    vcrVideo.addEventListener('play', () => { vcrApplyVolume(); vcrUpdateDisplay(); });
-    vcrVideo.addEventListener('pause', vcrUpdateDisplay);
+    vcrVideo.addEventListener('play', () => { vcrApplyVolume(); vcrUpdateDisplay(); vcrFsWake(); });
+    vcrVideo.addEventListener('pause', () => { vcrUpdateDisplay(); vcrFsWake(); });
     vcrVideo.addEventListener('seeking', vcrTracking);
     vcrVideo.addEventListener('timeupdate', () => {
         vcrUpdateDisplay();
@@ -403,6 +437,12 @@ function showVideoPlayer(path) {
 
     screen.addEventListener('click', (e) => {
         if (e.target.closest('.vcr-osd')) return;
+        if (vcrIsFs()) {
+            // в фулскрине тап дёргает оверлей, пауза — только по кнопке
+            const r = document.querySelector('.vcr');
+            if (r.classList.contains('vcr-idle')) vcrFsWake(); else vcrFsSleep();
+            return;
+        }
         if (vcrVideo.paused) { vcrVideo.play().catch(() => {}); vcrOsd('PLAY ▶'); }
         else { vcrVideo.pause(); vcrOsd('PAUSE ❚❚'); }
     });
@@ -430,19 +470,14 @@ function showVideoPlayer(path) {
         const vcrRoot = document.querySelector('.vcr');
         if (document.fullscreenElement) { document.exitFullscreen().catch(() => {}); return; }
         if (vcrRoot.classList.contains('vcr-pseudo-fs')) { vcrRoot.classList.remove('vcr-pseudo-fs'); return; }
+        // нативный iOS-фулскрин (webkitEnterFullscreen) сознательно не используем:
+        // он перехватывает видео, прячет нашу деку и сбрасывает дорожки/сабы
         try {
             if (vcrRoot.requestFullscreen) { await vcrRoot.requestFullscreen(); return; }
             if (vcrRoot.webkitRequestFullscreen) { vcrRoot.webkitRequestFullscreen(); return; }
-        } catch (e) { /* WebView отклонил — пробуем iOS-нативный */ }
-        if (vcrVideo.webkitEnterFullscreen) {
-            try { vcrVideo.webkitEnterFullscreen(); } catch (e) {}
-            // на iOS вызов может молча не сработать — проверяем и падаем в pseudo-fs
-            setTimeout(() => {
-                if (!vcrVideo.webkitDisplayingFullscreen) vcrRoot.classList.add('vcr-pseudo-fs');
-            }, 500);
-            return;
-        }
+        } catch (e) { /* WebView отклонил — CSS-фулскрин */ }
         vcrRoot.classList.add('vcr-pseudo-fs');
+        vcrFsWake();
     });
     const volSlider = document.getElementById('vcrVol');
     if (volSlider) {
@@ -463,6 +498,12 @@ function showVideoPlayer(path) {
         vcrSeekAbs(vcrAbsDur() * Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)));
         vcrTracking();
     });
+    const vcrRootEl = document.querySelector('.vcr');
+    vcrRootEl.addEventListener('mousemove', vcrFsWake);
+    vcrRootEl.addEventListener('touchstart', vcrFsWake, { passive: true });
+    document.addEventListener('fullscreenchange', vcrOnFsChange);
+    document.addEventListener('keydown', vcrOnKey);
+
     vcrLoadTracks(path, vcrCurrentFile);
 }
 
