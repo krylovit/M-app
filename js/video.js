@@ -309,7 +309,8 @@ function vcrTracking() {
 // на паузе не прячем (иначе не снять с паузы)
 function vcrIsFs() {
     const r = document.querySelector('.vcr');
-    return !!(document.fullscreenElement || (r && r.classList.contains('vcr-pseudo-fs')));
+    return !!(document.fullscreenElement || document.webkitFullscreenElement
+        || (r && r.classList.contains('vcr-pseudo-fs')));
 }
 function vcrFsWake() {
     const r = document.querySelector('.vcr');
@@ -327,7 +328,7 @@ function vcrFsSleep() {
     r.classList.add('vcr-idle');
 }
 function vcrOnFsChange() {
-    if (document.fullscreenElement) { vcrFsWake(); return; }
+    if (document.fullscreenElement || document.webkitFullscreenElement) { vcrFsWake(); return; }
     clearTimeout(vcrFsIdleTimer);
     const r = document.querySelector('.vcr');
     if (r) r.classList.remove('vcr-idle');
@@ -468,16 +469,21 @@ function showVideoPlayer(path) {
     });
     document.getElementById('vcrFs').addEventListener('click', async () => {
         const vcrRoot = document.querySelector('.vcr');
-        if (document.fullscreenElement) { document.exitFullscreen().catch(() => {}); return; }
+        if (document.fullscreenElement || document.webkitFullscreenElement) {
+            (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+            return;
+        }
         if (vcrRoot.classList.contains('vcr-pseudo-fs')) { vcrRoot.classList.remove('vcr-pseudo-fs'); return; }
-        // нативный iOS-фулскрин (webkitEnterFullscreen) сознательно не используем:
-        // он перехватывает видео, прячет нашу деку и сбрасывает дорожки/сабы
+        // нативный iOS-фулскрин на video не используем: прячет деку и сбрасывает
+        // дорожки/сабы. webkitRequestFullscreen на iPhone существует, но молча
+        // no-op'ит — поэтому после попытки проверяем результат и падаем в pseudo-fs
         try {
-            if (vcrRoot.requestFullscreen) { await vcrRoot.requestFullscreen(); return; }
-            if (vcrRoot.webkitRequestFullscreen) { vcrRoot.webkitRequestFullscreen(); return; }
+            if (vcrRoot.requestFullscreen) await vcrRoot.requestFullscreen();
         } catch (e) { /* WebView отклонил — CSS-фулскрин */ }
-        vcrRoot.classList.add('vcr-pseudo-fs');
-        vcrFsWake();
+        setTimeout(() => {
+            if (document.fullscreenElement || document.webkitFullscreenElement) vcrFsWake();
+            else { vcrRoot.classList.add('vcr-pseudo-fs'); vcrFsWake(); }
+        }, 400);
     });
     const volSlider = document.getElementById('vcrVol');
     if (volSlider) {
@@ -502,6 +508,7 @@ function showVideoPlayer(path) {
     vcrRootEl.addEventListener('mousemove', vcrFsWake);
     vcrRootEl.addEventListener('touchstart', vcrFsWake, { passive: true });
     document.addEventListener('fullscreenchange', vcrOnFsChange);
+    document.addEventListener('webkitfullscreenchange', vcrOnFsChange);
     document.addEventListener('keydown', vcrOnKey);
 
     vcrLoadTracks(path, vcrCurrentFile);
